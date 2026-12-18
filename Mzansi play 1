@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mzanzi Play - 5 Phones</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial,sans-serif}
+body{background:#0f172a;color:white;text-align:center;padding:14px}
+.hidden{display:none!important}
+.card{background:#1e293b;border-radius:18px;padding:16px;margin:12px auto;max-width:480px}
+input{width:100%;padding:12px;border-radius:10px;border:none;margin-top:8px}
+.btn{width:100%;padding:13px;border:none;border-radius:12px;font-weight:bold;margin-top:10px;cursor:pointer}
+.btn-purple{background:linear-gradient(90deg,#7c3aed,#ec4899);color:white}
+.btn-green{background:#22c55e;color:white}
+.btn-yellow{background:#facc15;color:black}
+.btn-grey{background:#475569;color:white}
+.bigBtn{font-size:60px;padding:20px;border-radius:50%;width:130px;height:130px;border:5px solid #ec4899;background:#7c3aed;color:white;cursor:pointer}
+.player{ background:#334155; padding:10px; border-radius:12px; margin:6px 0; display:flex; justify-content:space-between}
+.board{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:10px}
+.cell{background:#334155;padding:10px;border-radius:8px;font-size:12px}
+.cell.me{background:#ec4899}
+</style>
+</head>
+<body>
+<h1>🎮 Mzanzi Play</h1>
+<p>Connect 5 Phones - Host + Join</p>
+
+<div id="page-setup" class="card">
+<h2>1. Your Name</h2>
+<input id="myName" placeholder="Your name e.g. Xolani">
+<h2 style="margin-top:14px">2. Room Code</h2>
+<input id="roomCode" placeholder="e.g. 1234">
+<button class="btn btn-purple" onclick="beHost()">🎤 I AM HOST - Create Room</button>
+<button class="btn btn-green" onclick="beJoin()">📱 JOIN Room</button>
+<p style="font-size:12px;color:#94a3b8;margin-top:10px">HOST: Turn on Hotspot, others connect to it, then all open this app.<br>JOIN: Type same Room Code as Host.</p>
+<p id="status">Not connected</p>
+</div>
+
+<div id="page-lobby" class="card hidden">
+<h2>Room: <span id="roomShow"></span> - <span id="roleShow"></span></h2>
+<p>Players: <span id="countShow">1</span>/5</p>
+<div id="playersList"></div>
+<div id="hostControls" class="hidden">
+<h3>Choose Game</h3>
+<button class="btn btn-purple" onclick="startGame('quiz')">🧠 QUIZ BATTLE</button>
+<button class="btn btn-yellow" onclick="startGame('tap')">⚡ TAP RACE - 10 Sec</button>
+<button class="btn btn-green" onclick="startGame('dice')">🎲 DICE RACE to 30</button>
+</div>
+<p style="font-size:12px;color:#94a3b8">Waiting for Host to choose game...</p>
+</div>
+
+<div id="page-quiz" class="card hidden">
+<h2>🧠 Quiz Battle</h2>
+<h3 id="quizQ">Loading...</h3>
+<div id="quizOpts"></div>
+<p id="quizScore">Score: 0</p>
+</div>
+
+<div id="page-tap" class="card hidden">
+<h2>⚡ Tap Race</h2>
+<h1 id="tapTimer">10</h1>
+<h1 id="tapCount">0 taps</h1>
+<button class="bigBtn" onclick="doTap()">TAP!</button>
+<p id="tapResult"></p>
+<div id="tapBoard"></div>
+</div>
+
+<div id="page-dice" class="card hidden">
+<h2>🎲 Dice Race to 30</h2>
+<h1 id="diceVal">🎲</h1>
+<button class="btn btn-green" onclick="rollDice()">ROLL DICE</button>
+<p id="diceMsg">Your turn when Host says GO</p>
+<div class="board" id="diceBoard"></div>
+<div id="dicePlayers"></div>
+</div>
+
+<div class="card">
+<h3>How to Connect 5 Phones:</h3>
+<p style="font-size:13px;text-align:left;line-height:1.7">
+1. HOST phone: Turn ON Hotspot<br>
+2. Other 4 phones: Connect to that Hotspot WiFi<br>
+3. All 5 open this app link<br>
+4. HOST types Room Code e.g. 1234 → Create Room<br>
+5. Others type SAME code → Join<br>
+6. When 5 are in, HOST picks game!
+</p>
+<button class="btn btn-grey" onclick="location.reload()">Leave / Restart</button>
+</div>
+
+<script>
+var peer=null, conns=[], hostConn=null, myName="Player", room="", isHost=false, myScore=0, myTaps=0, myPos=0, tapTime=10, tapRunning=false;
+var players={};
+var quizData=[
+ {q:"What is 5 + 7?", o:["10","12","13","11"], a:1},
+ {q:"Capital of South Africa?", o:["Durban","Cape Town","Pretoria","Joburg"], a:2},
+ {q:"Who is Mandela?", o:["Singer","President","Footballer","Actor"], a:1},
+ {q:"What is H2O?", o:["Salt","Water","Oxygen","Fire"], a:1},
+ {q:"Best SA soccer player?", o:["Radebe","Messi","Ronaldo","Neymar"], a:0}
+];
+var quizIdx=0;
+function beHost(){
+ myName=document.getElementById("myName").value.trim()||"Host";
+ room=document.getElementById("roomCode").value.trim()||"1234";
+ isHost=true;
+ document.getElementById("status").innerText="Creating room "+room+"...";
+ peer=new Peer("mzansiplay-"+room);
+ peer.on("open", function(id){
+   players[myName]={score:0,taps:0,pos:0};
+   showLobby(); broadcast();
+   document.getElementById("status").innerText="Room LIVE! Tell others code: "+room;
+ });
+ peer.on("connection", function(c){
+   conns.push(c);
+   c.on("data", function(d){ handleData(d,c); });
+   c.on("open", function(){ c.send({type:"welcome", players:players}); });
+ });
+}
+function beJoin(){
+ myName=document.getElementById("myName").value.trim()||"Player";
+ room=document.getElementById("roomCode").value.trim()||"1234";
+ isHost=false;
+ document.getElementById("status").innerText="Joining "+room+"...";
+ peer=new Peer();
+ peer.on("open", function(){
+   hostConn=peer.connect("mzansiplay-"+room);
+   hostConn.on("open", function(){ hostConn.send({type:"join", name:myName}); showLobby(); });
+   hostConn.on("data", function(d){ handleData(d); });
+ });
+}
+function showLobby(){
+ document.getElementById("page-setup").classList.add("hidden");
+ document.getElementById("page-lobby").classList.remove("hidden");
+ document.getElementById("roomShow").innerText=room;
+ document.getElementById("roleShow").innerText=isHost?"HOST":"PLAYER";
+ document.getElementById("hostControls").classList.toggle("hidden", !isHost);
+ renderPlayers();
+}
+function renderPlayers(){
+ var h=""; var count=0;
+ for(var n in players){ count++; h+="<div class='player'><b>"+n+"</b><span>Score:"+players[n].score+" | Taps:"+players[n].taps+" | Pos:"+players[n].pos+"</span></div>"; }
+ document.getElementById("playersList").innerHTML=h;
+ document.getElementById("countShow").innerText=count;
+}
+function broadcast(){
+ var msg={type:"players", players:players};
+ for(var i=0;i<conns.length;i++){ try{conns[i].send(msg);}catch(e){} }
+ renderPlayers();
+}
+function handleData(d,c){
+ if(d.type==="join"){ players[d.name]={score:0,taps:0,pos:0}; broadcast(); if(c) c.send({type:"players",players:players}); }
+ if(d.type==="players"){ players=d.players; renderPlayers(); }
+ if(d.type==="start"){ showGame(d.game); }
+ if(d.type==="quizQ"){ quizIdx=d.idx; showQuizQ(); }
+ if(d.type==="answer"){ if(isHost){ if(d.correct){ players[d.name].score+=10; } broadcast(); } }
+ if(d.type==="tap"){ if(isHost){ players[d.name].taps=d.taps; broadcast(); showTapBoard(); } }
+ if(d.type==="dice"){ if(isHost){ players[d.name].pos+=d.roll; if(players[d.name].pos>=30){ alert(d.name+" WINS DICE RACE!"); players[d.name].pos=30; } broadcast(); renderDice(); } }
+ if(d.type==="tapBoard"){ showTapBoardData(d.players); }
+}
+function startGame(g){
+ broadcastGame(g);
+ showGame(g);
+}
+function broadcastGame(g){
+ for(var i=0;i<conns.length;i++){ try{conns[i].send({type:"start", game:g});}catch(e){} }
+}
+function showGame(g){
+ document.getElementById("page-lobby").classList.add("hidden");
+ if(g==="quiz"){ document.getElementById("page-quiz").classList.remove("hidden"); if(isHost){ quizIdx=0; sendQuiz(); } }
+ if(g==="tap"){ document.getElementById("page-tap").classList.remove("hidden"); startTap(); }
+ if(g==="dice"){ document.getElementById("page-dice").classList.remove("hidden"); renderDice(); }
+}
+function sendQuiz(){
+ for(var i=0;i<conns.length;i++){ try{conns[i].send({type:"quizQ", idx:quizIdx});}catch(e){} }
+ showQuizQ();
+}
+function showQuizQ(){
+ var q=quizData[quizIdx];
+ if(!q){ document.getElementById("quizQ").innerText="Quiz Done! Score: "+myScore; return; }
+ document.getElementById("quizQ").innerText=(quizIdx+1)+". "+q.q;
+ var h="";
+ for(var i=0;i<q.o.length;i++){ h+="<button class='btn btn-grey' onclick='answerQuiz("+i+")'>"+q.o[i]+"</button>"; }
+ document.getElementById("quizOpts").innerHTML=h;
+}
+function answerQuiz(i){
+ var q=quizData[quizIdx];
+ var correct=(i===q.a);
+ if(correct){ myScore+=10; alert("Correct! +10"); } else { alert("Wrong! Answer was "+q.o[q.a]); }
+ document.getElementById("quizScore").innerText="Score: "+myScore;
+ var msg={type:"answer", name:myName, correct:correct};
+ if(isHost){ players[myName].score=myScore; broadcast(); } else { hostConn.send(msg); }
+ quizIdx++;
+ if(isHost){ sendQuiz(); } else { document.getElementById("quizQ").innerText="Waiting for next question..."; document.getElementById("quizOpts").innerHTML=""; }
+}
+function startTap(){
+ myTaps=0; tapTime=10; tapRunning=true;
+ document.getElementById("tapCount").innerText="0 taps";
+ var iv=setInterval(function(){
+   tapTime--; document.getElementById("tapTimer").innerText=tapTime;
+   if(tapTime<=0){ clearInterval(iv); tapRunning=false; document.getElementById("tapResult").innerText="Done! You tapped "+myTaps+" times!"; if(isHost){ showTapBoard(); } }
+ },1000);
+}
+function doTap(){
+ if(!tapRunning) return;
+ myTaps++;
+ document.getElementById("tapCount").innerText=myTaps+" taps";
+ if(isHost){ players[myName].taps=myTaps; broadcast(); showTapBoard(); }
+ else { hostConn.send({type:"tap", name:myName, taps:myTaps}); }
+}
+function showTapBoard(){
+ var h="<h3>Live Board</h3>";
+ for(var n in players){ h+="<div class='player'><b>"+n+"</b><span>"+players[n].taps+" taps</span></div>"; }
+ document.getElementById("tapBoard").innerHTML=h;
+}
+function showTapBoardData(p){ players=p; showTapBoard(); }
+function rollDice(){
+ var r=Math.floor(Math.random()*6)+1;
+ document.getElementById("diceVal").innerText="🎲 "+r;
+ myPos+=r;
+ document.getElementById("diceMsg").innerText="You rolled "+r+" - You are on "+myPos;
+ if(myPos>=30){ alert("YOU WIN!"); }
+ if(isHost){ players[myName].pos=myPos; broadcast(); renderDice(); }
+ else { hostConn.send({type:"dice", name:myName, roll:r}); }
+ renderDice();
+}
+function renderDice(){
+ var bh="";
+ for(var i=1;i<=30;i++){ bh+="<div class='cell'>"+i+"</div>"; }
+ document.getElementById("diceBoard").innerHTML=bh;
+ var h="";
+ for(var n in players){ h+="<div class='player'><b>"+n+"</b><span>Pos: "+players[n].pos+"/30</span></div>"; }
+ document.getElementById("dicePlayers").innerHTML=h;
+}
+</script>
+</body>
+</html>
